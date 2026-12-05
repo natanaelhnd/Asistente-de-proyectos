@@ -493,10 +493,10 @@
 </div>
 <div class="view" id="view-materiales">
 <section class="card" id="minutaPreview" aria-label="Vista previa de la minuta" hidden></section>
-<div class="card">
-<h2>Materiales por proyecto</h2>
+<section class="card" aria-labelledby="materialProjectsTitle">
+<h2 id="materialProjectsTitle">Materiales por proyecto</h2>
 <div id="materialProjects"></div>
-</div>
+</section>
 <details class="card" id="offcutInventoryPanel">
   <summary>Inventario de perfiles</summary>
   <details class="initial-stock">
@@ -604,7 +604,11 @@ document.querySelectorAll('.tab').forEach(tab => {
     document.getElementById('view-' + tab.dataset.tab).classList.add('active');
     if (tab.dataset.tab === 'history') renderHistory();
     if (tab.dataset.tab === 'configs'){ renderConfigList(); renderTipoList(); }
-    if (tab.dataset.tab === 'materiales') renderMaterialProjects(minutaTarget);
+    if (tab.dataset.tab === 'materiales'){
+      document.getElementById('offcutInventoryPanel').open = false;
+      if (!minutaTarget) window.scrollTo({top: 0, behavior: 'instant'});
+      renderMaterialProjects(minutaTarget);
+    }
     if (tab.dataset.tab === 'glass') renderGlassInventory(readJobHistory());
   });
 });
