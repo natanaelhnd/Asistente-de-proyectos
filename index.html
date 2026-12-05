@@ -315,7 +315,7 @@
 </div>
 </div>
 <div class="card" id="linkedProjectInfo" style="display:none;background:#eaf4ff;border-color:#a7c7e7"></div>
-<div class="card"><label for="jobFinish">Color del producto</label> <input id="jobFinish" maxlength="100" placeholder="Ej. Blanco"><p style="font-size:.8rem">Al confirmar el corte, los sobrantes de perfil mayores de 0.80 m pasan al inventario.</p></div>
+<div class="card"><label for="jobFinish">Color del producto</label> <input id="jobFinish" maxlength="100" placeholder="Ej. Blanco"><p style="font-size:.8rem">Al confirmar el corte, los sobrantes de perfil de 40 cm o más pasan al inventario.</p></div>
 <button class="calc-btn" id="calcBtn">Calcular cortes</button>
 <button class="calc-btn" id="downloadPdfBtn" style="display:none; margin-top:8px; background:var(--good);">⬇️ Descargar PDF</button>
 <div class="card" id="combinedPdfCard" style="display:none; margin-top:14px;">
@@ -2095,7 +2095,7 @@ function showLinkedInfo(){
  el.append(actions);
  document.getElementById('unlinkManufacturing').onclick=()=>{showProjectGlass(null);linkedManufacturingProject=null;jobFinishInput.value='';lastResult=null;linkedSheetNames=null;document.getElementById('manualWindowCard').style.display='block';document.getElementById('linkedPiecesDetails').style.display='none';document.getElementById('winBodyWrap').style.display='block';if(!winBody.children.length)addWinRow();showLinkedInfo();resultsEl.innerHTML='';document.getElementById('cutSheets').style.display='none';};
 }
-const OFFCUT_MIN_LENGTH = 0.8;
+const OFFCUT_MIN_LENGTH = 0.4;
 const jobHistoryKey = 'ov_trabajos-historial';
 const jobFinishInput = document.getElementById('jobFinish');
 const jobSaveStatus = document.getElementById('jobSaveStatus');
@@ -2291,9 +2291,12 @@ async function confirmJobCut(jobId) {
     if (!job?.cutPending) throw Error('El corte ya se confirmó o el trabajo ya no está disponible.');
     const profileIds=new Set(availableOffcuts(jobs).map(item=>item.id));
     const glassIds=new Set(availableGlassStock(jobs).map(item=>item.id));
-    if (job.inventory?.used.some(id=>!profileIds.has(id)) || job.glassInventory?.used.some(id=>!glassIds.has(id))) {
+    const inventory = job.finish && job.cutSnapshot?.groups
+      ? inventoryForJob(job, job.cutSnapshot) : job.inventory;
+    if (inventory?.used.some(id=>!profileIds.has(id)) || job.glassInventory?.used.some(id=>!glassIds.has(id))) {
       throw Error('Cambió el inventario. Recalcula y guarda el trabajo antes de confirmar el corte.');
     }
+    job.inventory=inventory;
     job.cutPending=false;
     job.cutConfirmedAt=new Date().toISOString();
   });
@@ -2366,9 +2369,9 @@ function offcutBarNote(bar) {
 function inventoryForJob(job, result) {
   const added = [], used = [];
   for (const [groupName, group] of Object.entries(result.groups)) {
-    for (const bar of group.bars) {
+    for (const bar of group?.bars || []) {
       if (bar.source) used.push(bar.source.id);
-      if (bar.remaining <= OFFCUT_MIN_LENGTH + 1e-9) continue;
+      if (bar.remaining + 1e-9 < OFFCUT_MIN_LENGTH) continue;
       added.push({id:job.id + ':' + added.length, projectId:job.projectId, projectName:job.name,
         profileId:group.profileId, profileName:group.profileName || groupName, finish:job.finish, length:bar.remaining});
     }
