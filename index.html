@@ -54,6 +54,8 @@
 
   .card{ background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px 18px; margin-bottom:14px; }
   .card h2{ font-size:0.76rem; font-weight:600; color:var(--ink-soft); margin:0 0 12px; padding-bottom:8px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; cursor:pointer; }
+  #offcutInventoryPanel > summary{cursor:pointer;font-weight:600;color:var(--ink-soft);line-height:44px}
+  #offcutInventoryPanel[open] > summary{margin-bottom:8px}
   .card h2 .chev{ font-size:0.7rem; color:var(--ink-soft); }
 
   .config-grid{ display:flex; gap:14px; flex-wrap:wrap; }
@@ -88,6 +90,7 @@
   .save-row{ display:flex; gap:8px; margin-top:10px; }
   .save-row input{ flex:1; border:1px solid var(--border); border-radius:7px; padding:10px 12px; font-family:'Space Grotesk', sans-serif; font-size:0.88rem; outline:none; }
   .save-row input:focus{ border-color:var(--steel); }
+  .job-finish-input{display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:8px 10px;border:1px solid var(--border);border-radius:7px;font:inherit;font-size:16px}
   .save-btn{ background:var(--good); color:#fff; border:none; padding:10px 16px; border-radius:7px; font-family:'Space Grotesk', sans-serif; font-weight:600; font-size:0.85rem; cursor:pointer; white-space:nowrap; }
   .save-btn:hover{ opacity:0.9; }
 
@@ -315,7 +318,7 @@
 </div>
 </div>
 <div class="card" id="linkedProjectInfo" style="display:none;background:#eaf4ff;border-color:#a7c7e7"></div>
-<div class="card"><label for="jobFinish">Color del producto</label> <input id="jobFinish" maxlength="100" placeholder="Ej. Blanco"><p style="font-size:.8rem">Al confirmar el corte, los sobrantes de perfil de 40 cm o más pasan al inventario.</p></div>
+<div class="card"><label for="jobFinish">Color del producto</label> <input id="jobFinish" class="job-finish-input" placeholder="Ej. PVC madera, nogal claro, Naufa"><p style="font-size:.8rem">Al confirmar el corte, los sobrantes de perfil de 40 cm o más pasan al inventario.</p></div>
 <button class="calc-btn" id="calcBtn">Calcular cortes</button>
 <button class="calc-btn" id="downloadPdfBtn" style="display:none; margin-top:8px; background:var(--good);">⬇️ Descargar PDF</button>
 <div class="card" id="combinedPdfCard" style="display:none; margin-top:14px;">
@@ -490,14 +493,18 @@
 </div>
 <div class="view" id="view-materiales">
 <section class="card" id="minutaPreview" aria-label="Vista previa de la minuta" hidden></section>
-<section class="card" aria-labelledby="offcutInventoryTitle">
-  <h2 id="offcutInventoryTitle" style="cursor:default">Inventario de perfiles</h2>
+<div class="card">
+<h2>Materiales por proyecto</h2>
+<div id="materialProjects"></div>
+</div>
+<details class="card" id="offcutInventoryPanel">
+  <summary>Inventario de perfiles</summary>
   <details class="initial-stock">
   <summary>Registrar perfiles que ya tengo</summary>
   <form id="profileInitialStock">
   <div class="config-grid">
   <label class="cfg-field">Perfil <select name="profile" required><option value="">Selecciona un perfil</option></select></label>
-  <label class="cfg-field">Color <input name="finish" maxlength="80" placeholder="Ej. Blanco" required></label>
+  <label class="cfg-field">Color <input name="finish" placeholder="Ej. PVC madera, nogal claro, Naufa" required></label>
   <label class="cfg-field">Largo (m) <input name="lengthM" inputmode="decimal" maxlength="16" required></label>
   <label class="cfg-field">Cantidad <input name="stockQty" type="number" inputmode="numeric" min="1" max="5000" step="1" value="1" required></label>
   </div>
@@ -506,13 +513,9 @@
   </form>
   </details>
   <button class="save-btn" id="clearOffcutInventory" type="button">Vaciar inventario de perfiles</button>
-  <p id="offcutResetStatus" role="status" role="status"></p>
+  <p id="offcutResetStatus" role="status"></p>
   <div id="offcutInventory"></div>
-</section>
-<div class="card">
-<h2>Materiales por proyecto</h2>
-<div id="materialProjects"></div>
-</div>
+</details>
 </div>
 <div class="view" id="view-history">
 <div id="historyList"></div>
@@ -2238,9 +2241,23 @@ function finishFromName(name) {
   return name.trim().match(/\b(?:(?:PVC|aluminio)\s+)?(?:blanc[oa]|negr[oa]|bronce|gris|natural|champ[aá]n|madera)(?:\s+mate)?$/i)?.[0] || '';
 }
 
-function stockFinishKey(finish) {
-  return finishKey(finish).replace(/^pvc /, '').replace(/^aluminio /, '')
-    .replace(/^(blanc|negr)a\b/, '$1o');
+function projectFinish(projectName, savedJob) {
+  const savedFinish = savedJob?.finish?.trim();
+  if (savedFinish && savedJob.finishProjectName === null) return savedFinish;
+  const savedName = savedJob?.finishProjectName || savedJob?.name || '';
+  // Los trabajos anteriores podían guardar solamente el color extraído del nombre.
+  if (savedFinish && finishKey(savedFinish) !== finishKey(savedName) &&
+      finishKey(savedFinish) !== finishKey(finishFromName(savedName))) return savedFinish;
+  return projectName;
+}
+
+function stockFinishKey(finish, projectName) {
+  const key = finishKey(finish);
+  if (projectName && key === finishKey(projectName)) {
+    // Solo el nombre copiado del proyecto puede llevar un cliente antes del material.
+    return key.match(/\b(?:pvc|aluminio)\s+.+$/)?.[0] || key;
+  }
+  return key;
 }
 
 function availableOffcuts(jobs) {
@@ -2249,7 +2266,14 @@ function availableOffcuts(jobs) {
   return jobs.flatMap(job => job.inventory?.added || []).filter(item => !used.has(item.id) && !item.retiredAt);
 }
 
+const offcutInventoryPanel = document.getElementById('offcutInventoryPanel');
+offcutInventoryPanel.addEventListener('toggle', () => {
+  if (offcutInventoryPanel.open) renderOffcutInventory(readJobHistory());
+  else document.getElementById('offcutInventory').replaceChildren();
+});
+
 function renderOffcutInventory(jobs) {
+  if (!offcutInventoryPanel.open) return;
   const items = availableOffcuts(jobs);
   const root = document.getElementById('offcutInventory');
   root.innerHTML = items.length
@@ -2373,7 +2397,8 @@ function inventoryForJob(job, result) {
       if (bar.source) used.push(bar.source.id);
       if (bar.remaining + 1e-9 < OFFCUT_MIN_LENGTH) continue;
       added.push({id:job.id + ':' + added.length, projectId:job.projectId, projectName:job.name,
-        profileId:group.profileId, profileName:group.profileName || groupName, finish:job.finish, length:bar.remaining});
+        profileId:group.profileId, profileName:group.profileName || groupName, finish:job.finish,
+        finishProjectName:job.finishProjectName, length:bar.remaining});
     }
   }
   return {added, used};
@@ -2392,8 +2417,10 @@ function calculateLinkedProject(p=linkedManufacturingProject){
  const errors=[...p.errors];
  const finish=jobFinishInput.value.trim();
  const projectName=p.projectName || jobNameInput.value.trim();
+ const finishProjectName=p.projectId && finishKey(finish)===finishKey(projectName) ? projectName : null;
+ const materialKey=stockFinishKey(finish,finishProjectName);
  const stocked=finish ? availableOffcuts(readJobHistory()).filter(item =>
-   stockFinishKey(item.finish)===stockFinishKey(finish) &&
+   stockFinishKey(item.finish,item.finishProjectName || item.projectName)===materialKey &&
    (!p.projectId || item.projectId!==p.projectId) &&
    (!projectName || finishKey(item.projectName)!==finishKey(projectName))) : [];
  if (p.projectId && !finish) errors.push('Indica el color del producto antes de calcular.');
@@ -2424,7 +2451,7 @@ function calculateLinkedProject(p=linkedManufacturingProject){
   totalBars+=bars.length;
  }
  linkedSheetNames=names;
- lastResult={groups:out,totalBars,barLength:cfg.barLength,materialsResult:[],accessories:p.accessories || [],glass:p.glass || [],glassErrors:p.glassErrors || [],finish,projectId:p.projectId};
+ lastResult={groups:out,totalBars,barLength:cfg.barLength,materialsResult:[],accessories:p.accessories || [],glass:p.glass || [],glassErrors:p.glassErrors || [],finish,finishProjectName,projectId:p.projectId};
  if (!p.projectId) showProjectGlass(p.glass?.length || p.glassErrors?.length ? {...p,projectName:jobNameInput.value.trim()} : null);
  lastCfg=cfg;lastRows=p.rows;
  activeCutSheet=names[0]||'';
@@ -2448,6 +2475,7 @@ saveBtn.addEventListener('click', async () => {
     name,
     projectId:lastResult.projectId,
     finish:lastResult.finish,
+    finishProjectName:lastResult.finishProjectName,
     cutSnapshot:lastResult,
     cutPending:true,
     date: new Date().toLocaleDateString('es-HN', { day:'2-digit', month:'2-digit', year:'numeric' }),
@@ -3053,7 +3081,8 @@ async function loadJob(job){
   job.rows.forEach(r => addWinRow({...r,tipoId:r.tipoId || r.productId}));
   document.querySelector('.tab[data-tab="calc"]').click();
   jobNameInput.value = job.name;
-  jobFinishInput.value = job.finish || finishFromName(job.name);
+  jobFinishInput.value = job.projectId
+    ? projectFinish(job.finishProjectName || job.name, job) : job.finish || finishFromName(job.name);
   showProjectGlass(job.cutSnapshot?.glass?.length || job.glassPlans?.length ? savedGlassContext(job) : null,job.glassPlans);
   if (job.cutSnapshot?.groups) {
     lastResult={...job.cutSnapshot,saved:true,historyJobId:job.id};
@@ -3128,6 +3157,8 @@ window.addEventListener('message',ev=>{
  if(!Array.isArray(rows)||!Array.isArray(cuts))return;
  if (!JSON.parse(localStorage.getItem(manufacturingProjectsKey) || '[]').some(project => project.id === projectId)) return;
  if(!navigate&&(!linkedManufacturingProject || currentProjectId!==projectId))return;
+ const keepFinish = linkedManufacturingProject?.projectId===projectId && jobFinishInput.value.trim() &&
+   finishKey(jobFinishInput.value) !== finishKey(linkedManufacturingProject.projectName || '');
  currentProjectId=projectId;
  pendingManualJobId=null;
  const pending=readJobHistory().find(job=>job.projectId===projectId && job.cutPending && !job.historyHidden);
@@ -3148,7 +3179,7 @@ window.addEventListener('message',ev=>{
  document.getElementById('manualWindowCard').style.display='none';
  document.getElementById('winBodyWrap').style.display='none';
  document.getElementById('winChev').textContent='▼';
- if (navigate || !jobFinishInput.value) jobFinishInput.value=finishFromName(projectName || '');
+ if (!keepFinish) jobFinishInput.value=projectFinish(projectName || '',pending);
  jobNameInput.value=projectName||'';showLinkedInfo();saveDraft();afterCalcInvalidate();
  if(navigate){document.querySelector('.tab[data-tab="calc"]').click();window.scrollTo({top:0,behavior:'smooth'});}
 });
